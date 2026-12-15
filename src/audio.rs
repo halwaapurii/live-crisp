@@ -18,16 +18,20 @@ pub struct SharedControls {
     pub enabled: AtomicBool,
     /// f32 bits of wet/dry mix (0.0..=1.0)
     pub mix_bits: AtomicU32,
+    /// f32 bits of linear output gain
+    pub gain_bits: AtomicU32,
     /// EMA of per-frame (10 ms) inference time in microseconds
     pub frame_us: AtomicU32,
     pub running: AtomicBool,
 }
 
 impl SharedControls {
-    pub fn new(enabled: bool, mix: f32) -> Arc<Self> {
+    pub fn new(enabled: bool, mix: f32, gain_db: f32) -> Arc<Self> {
+        let lin = 10.0f32.powf(gain_db / 20.0);
         Arc::new(Self {
             enabled: AtomicBool::new(enabled),
             mix_bits: AtomicU32::new(mix.to_bits()),
+            gain_bits: AtomicU32::new(lin.to_bits()),
             frame_us: AtomicU32::new(0),
             running: AtomicBool::new(true),
         })
@@ -49,8 +53,28 @@ impl SharedControls {
         f32::from_bits(self.mix_bits.load(Ordering::Relaxed))
     }
 
+    pub fn set_gain_db(&self, gain_db: f32) {
+        let lin = 10.0f32.powf(gain_db.clamp(-6.0, 24.0) / 20.0);
+        self.gain_bits.store(lin.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn gain_linear(&self) -> f32 {
+        f32::from_bits(self.gain_bits.load(Ordering::Relaxed))
+    }
+
     pub fn frame_ms(&self) -> f32 {
         self.frame_us.load(Ordering::Relaxed) as f32 / 1000.0
+    }
+}
+
+/// Transparent soft-limiter: unity below 0.8, smooth tanh saturation up to 0.99 so boosted speech never hard-clips.
+#[inline]
+fn soft_limit(x: f32) -> f32 {
+    let a = x.abs();
+    if a <= 0.8 {
+        x
+    } else {
+        x.signum() * (0.8 + 0.19 * ((a - 0.8) / 0.19).tanh())
     }
 }
 
@@ -300,10 +324,11 @@ impl AudioPipeline {
                     }
                     was_enabled = enabled;
 
+                    let gain = worker_controls.gain_linear();
                     if !enabled {
                         worker_controls.frame_us.store(0, Ordering::Relaxed);
                         for &s in &raw_48k {
-                            let _ = out_prod.try_push(s);
+                            let _ = out_prod.try_push(soft_limit(s * gain));
                         }
                         continue;
                     }
@@ -331,12 +356,12 @@ impl AudioPipeline {
                     if ok {
                         let dry = 1.0 - mix;
                         for i in 0..HOP_48K {
-                            let out_s = (clean_48k[i] * mix + raw_48k[i] * dry).clamp(-1.0, 1.0);
-                            let _ = out_prod.try_push(out_s);
+                            let blended = clean_48k[i] * mix + raw_48k[i] * dry;
+                            let _ = out_prod.try_push(soft_limit(blended * gain));
                         }
                     } else {
                         for &s in &raw_48k {
-                            let _ = out_prod.try_push(s);
+                            let _ = out_prod.try_push(soft_limit(s * gain));
                         }
                     }
                 }

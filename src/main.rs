@@ -22,6 +22,14 @@ const MIX_PRESETS: [(&str, f32); 3] = [
     ("70% (Light)", 0.70),
 ];
 
+const GAIN_PRESETS: [(&str, f32); 5] = [
+    ("0 dB (Unity)", 0.0),
+    ("+6 dB (2x)", 6.0),
+    ("+9 dB (Recommended)", 9.0),
+    ("+12 dB (4x)", 12.0),
+    ("+18 dB (Loud)", 18.0),
+];
+
 #[cfg(target_os = "windows")]
 mod startup {
     use std::ffi::OsStr;
@@ -102,6 +110,7 @@ struct AppState {
     output_items: HashMap<MenuId, (String, CheckMenuItem)>,
     profile_items: HashMap<MenuId, (QualityProfile, CheckMenuItem)>,
     mix_items: HashMap<MenuId, (f32, CheckMenuItem)>,
+    gain_items: HashMap<MenuId, (f32, CheckMenuItem)>,
     quit_id: MenuId,
     logical_threads: f32,
 }
@@ -122,6 +131,7 @@ impl AppState {
 
         self.controls.set_enabled(self.config.enabled);
         self.controls.set_mix(self.config.mix);
+        self.controls.set_gain_db(self.config.gain_db);
 
         match AudioPipeline::start(&inp, &out, self.config.profile, Arc::clone(&self.controls)) {
             Ok(p) => {
@@ -187,6 +197,9 @@ impl AppState {
         for (mix, item) in self.mix_items.values() {
             item.set_checked((*mix - self.config.mix).abs() < 0.02);
         }
+        for (gain_db, item) in self.gain_items.values() {
+            item.set_checked((*gain_db - self.config.gain_db).abs() < 0.5);
+        }
     }
 
     fn handle_menu_event(&mut self, id: MenuId) -> bool {
@@ -232,6 +245,13 @@ impl AppState {
         if let Some((mix, _)) = self.mix_items.get(&id) {
             self.config.mix = *mix;
             self.controls.set_mix(*mix);
+            self.config.save();
+            self.sync_checkmarks();
+            return false;
+        }
+        if let Some((gain_db, _)) = self.gain_items.get(&id) {
+            self.config.gain_db = *gain_db;
+            self.controls.set_gain_db(*gain_db);
             self.config.save();
             self.sync_checkmarks();
             return false;
@@ -291,6 +311,14 @@ fn main() {
         mix_items.insert(item.id().clone(), (val, item));
     }
 
+    let gain_menu = Submenu::new("Output Gain (Boost)", true);
+    let mut gain_items = HashMap::new();
+    for &(label, db) in &GAIN_PRESETS {
+        let item = CheckMenuItem::new(label, true, (cfg.gain_db - db).abs() < 0.5, None);
+        let _ = gain_menu.append(&item);
+        gain_items.insert(item.id().clone(), (db, item));
+    }
+
     #[cfg(target_os = "windows")]
     let startup_checked = startup::is_enabled();
     #[cfg(not(target_os = "windows"))]
@@ -308,6 +336,7 @@ fn main() {
     let _ = menu.append(&output_menu);
     let _ = menu.append(&profile_menu);
     let _ = menu.append(&mix_menu);
+    let _ = menu.append(&gain_menu);
     let _ = menu.append(&PredefinedMenuItem::separator());
     let _ = menu.append(&startup_item);
     let _ = menu.append(&quit_item);
@@ -323,7 +352,7 @@ fn main() {
         .map(|n| n.get() as f32)
         .unwrap_or(8.0);
 
-    let controls = SharedControls::new(cfg.enabled, cfg.mix);
+    let controls = SharedControls::new(cfg.enabled, cfg.mix, cfg.gain_db);
     let mut app = AppState {
         config: cfg,
         controls,
@@ -337,6 +366,7 @@ fn main() {
         output_items,
         profile_items,
         mix_items,
+        gain_items,
         quit_id,
         logical_threads,
     };

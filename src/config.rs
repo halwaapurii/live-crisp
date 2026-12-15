@@ -54,6 +54,13 @@ pub struct AppConfig {
     pub enabled: bool,
     /// Wet/dry mix: 1.0 = 100% denoised, 0.0 = raw mic
     pub mix: f32,
+    /// Output gain in dB (0.0 ..= 24.0) with soft-limiter protection
+    #[serde(default = "default_gain_db")]
+    pub gain_db: f32,
+}
+
+fn default_gain_db() -> f32 {
+    9.0
 }
 
 impl Default for AppConfig {
@@ -64,6 +71,7 @@ impl Default for AppConfig {
             profile: QualityProfile::Balanced48k,
             enabled: true,
             mix: 1.0,
+            gain_db: default_gain_db(),
         }
     }
 }
