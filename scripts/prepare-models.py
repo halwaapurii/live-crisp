@@ -10,6 +10,7 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     targets = [
+        ("dpdfnet8_48khz_hr", True, "dpdfnet8_48khz_hr_t1_qint8.onnx"),
         ("dpdfnet2_48khz_hr", True, "dpdfnet2_48khz_hr_t1_qint8.onnx"),
         ("dpdfnet2_48khz_hr", False, "dpdfnet2_48khz_hr_t1_fp32.onnx"),
         ("dpdfnet2", True, "dpdfnet2_t1_qint8.onnx"),
