@@ -4,17 +4,20 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum QualityProfile {
-    /// 48 kHz full-band INT8 (~1.07 ms/frame, ~0.67% CPU on 7800X3D) — best compromise
+    /// 48 kHz DPDFNet8 INT8 (~3.1 ms/frame, ~1.9% CPU on 7800X3D) — strongest keyboard & voice denoising
+    MaxDenoise48k,
+    /// 48 kHz DPDFNet2 INT8 (~1.07 ms/frame, ~0.7% CPU on 7800X3D) — balanced speed & quality
     Balanced48k,
-    /// 48 kHz full-band FP32 (~1.25 ms/frame, ~0.78% CPU on 7800X3D) — max studio fidelity
+    /// 48 kHz DPDFNet2 FP32 (~1.25 ms/frame, ~0.8% CPU on 7800X3D) — studio FP32
     Studio48k,
-    /// 16 kHz wideband INT8 (~0.75 ms/frame, ~0.47% CPU on 7800X3D) — lowest CPU
+    /// 16 kHz DPDFNet2 INT8 (~0.75 ms/frame, ~0.5% CPU on 7800X3D) — lowest CPU
     UltraLight16k,
 }
 
 impl QualityProfile {
     pub fn filename(self) -> &'static str {
         match self {
+            QualityProfile::MaxDenoise48k => "dpdfnet8_48khz_hr_t1_qint8.onnx",
             QualityProfile::Balanced48k => "dpdfnet2_48khz_hr_t1_qint8.onnx",
             QualityProfile::Studio48k => "dpdfnet2_48khz_hr_t1_fp32.onnx",
             QualityProfile::UltraLight16k => "dpdfnet2_t1_qint8.onnx",
@@ -23,22 +26,25 @@ impl QualityProfile {
 
     pub fn label(self) -> &'static str {
         match self {
-            QualityProfile::Balanced48k => "Balanced (48 kHz INT8)",
-            QualityProfile::Studio48k => "Studio (48 kHz FP32)",
+            QualityProfile::MaxDenoise48k => "Max Denoise (48 kHz DPDFNet8)",
+            QualityProfile::Balanced48k => "Balanced (48 kHz DPDFNet2 INT8)",
+            QualityProfile::Studio48k => "Studio (48 kHz DPDFNet2 FP32)",
             QualityProfile::UltraLight16k => "Ultra-Light (16 kHz INT8)",
         }
     }
 
     pub fn short_label(self) -> &'static str {
         match self {
+            QualityProfile::MaxDenoise48k => "48k DPDFNet8",
             QualityProfile::Balanced48k => "48k INT8",
             QualityProfile::Studio48k => "48k FP32",
             QualityProfile::UltraLight16k => "16k INT8",
         }
     }
 
-    pub fn all() -> [QualityProfile; 3] {
+    pub fn all() -> [QualityProfile; 4] {
         [
+            QualityProfile::MaxDenoise48k,
             QualityProfile::Balanced48k,
             QualityProfile::Studio48k,
             QualityProfile::UltraLight16k,
@@ -60,7 +66,7 @@ pub struct AppConfig {
 }
 
 fn default_gain_db() -> f32 {
-    9.0
+    12.0
 }
 
 impl Default for AppConfig {
@@ -68,7 +74,7 @@ impl Default for AppConfig {
         Self {
             input_device: None,
             output_device: None,
-            profile: QualityProfile::Balanced48k,
+            profile: QualityProfile::MaxDenoise48k,
             enabled: true,
             mix: 1.0,
             gain_db: default_gain_db(),

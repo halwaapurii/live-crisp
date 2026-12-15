@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 const STREAM_SR: u32 = 48_000;
 const HOP_48K: usize = 480; // 10 ms at 48 kHz
-const MAX_BUFFER_SAMPLES: usize = HOP_48K * 6; // 60 ms anti-drift cap
+const MAX_BUFFER_SAMPLES: usize = HOP_48K * 8; // 80 ms anti-drift cap
+const DRY_DELAY_HOPS: usize = 4; // Matches DPDFNet's 4-frame (40 ms) internal lookahead delay
 
 pub struct SharedControls {
     pub enabled: AtomicBool,
@@ -207,8 +208,8 @@ impl AudioPipeline {
         let out_rb = HeapRb::<f32>::new(HOP_48K * 16);
         let (mut out_prod, mut out_cons) = out_rb.split();
 
-        // Pre-fill 20 ms of silence in output buffer for glitch-free startup
-        for _ in 0..(HOP_48K * 2) {
+        // Pre-fill 30 ms of silence in output buffer for glitch-free startup
+        for _ in 0..(HOP_48K * 3) {
             let _ = out_prod.try_push(0.0);
         }
 
@@ -295,9 +296,13 @@ impl AudioPipeline {
 
                 let mut resampler = Resampler48to16::new();
                 let mut raw_48k = [0.0f32; HOP_48K];
+                let mut boosted_48k = [0.0f32; HOP_48K];
                 let mut clean_48k = [0.0f32; HOP_48K];
                 let mut raw_16k = [0.0f32; 160];
                 let mut clean_16k = [0.0f32; 160];
+                // 4-frame (40 ms) delay line so dry/wet mix is time-aligned (no metallic comb-filtering!)
+                let mut dry_ring = [[0.0f32; HOP_48K]; DRY_DELAY_HOPS];
+                let mut dry_idx = 0usize;
                 let mut ema_us = 0.0f32;
                 let mut was_enabled = worker_controls.is_enabled();
 
@@ -313,34 +318,40 @@ impl AudioPipeline {
                         continue;
                     }
 
-                    for slot in &mut raw_48k {
-                        *slot = in_cons.try_pop().unwrap_or(0.0);
+                    let gain = worker_controls.gain_linear();
+                    for i in 0..HOP_48K {
+                        let s = in_cons.try_pop().unwrap_or(0.0);
+                        raw_48k[i] = s;
+                        // Apply input pre-gain BEFORE DPDFNet so quiet USB mics hit healthy speech levels
+                        boosted_48k[i] = soft_limit(s * gain);
                     }
 
                     let enabled = worker_controls.is_enabled();
                     if enabled && !was_enabled {
                         denoiser.reset();
                         resampler.reset();
+                        for slot in &mut dry_ring {
+                            slot.fill(0.0);
+                        }
                     }
                     was_enabled = enabled;
 
-                    let gain = worker_controls.gain_linear();
                     if !enabled {
                         worker_controls.frame_us.store(0, Ordering::Relaxed);
-                        for &s in &raw_48k {
-                            let _ = out_prod.try_push(soft_limit(s * gain));
+                        for &s in &boosted_48k {
+                            let _ = out_prod.try_push(s);
                         }
                         continue;
                     }
 
                     let t0 = Instant::now();
                     let ok = if is_16k {
-                        resampler.downsample_3x(&raw_48k, &mut raw_16k);
+                        resampler.downsample_3x(&boosted_48k, &mut raw_16k);
                         let r = denoiser.process_hop(&raw_16k, &mut clean_16k);
                         resampler.upsample_3x(&clean_16k, &mut clean_48k);
                         r.is_ok()
                     } else {
-                        denoiser.process_hop(&raw_48k, &mut clean_48k).is_ok()
+                        denoiser.process_hop(&boosted_48k, &mut clean_48k).is_ok()
                     };
                     let elapsed_us = t0.elapsed().as_micros() as f32;
                     ema_us = if ema_us == 0.0 {
@@ -352,16 +363,24 @@ impl AudioPipeline {
                         .frame_us
                         .store(ema_us as u32, Ordering::Relaxed);
 
+                    let delayed_dry = dry_ring[dry_idx];
+                    dry_ring[dry_idx] = boosted_48k;
+                    dry_idx = (dry_idx + 1) % DRY_DELAY_HOPS;
+
                     let mix = worker_controls.mix();
                     if ok {
                         let dry = 1.0 - mix;
                         for i in 0..HOP_48K {
-                            let blended = clean_48k[i] * mix + raw_48k[i] * dry;
-                            let _ = out_prod.try_push(soft_limit(blended * gain));
+                            let out_s = if dry <= 0.001 {
+                                soft_limit(clean_48k[i])
+                            } else {
+                                soft_limit(clean_48k[i] * mix + delayed_dry[i] * dry)
+                            };
+                            let _ = out_prod.try_push(out_s);
                         }
                     } else {
-                        for &s in &raw_48k {
-                            let _ = out_prod.try_push(soft_limit(s * gain));
+                        for &s in &boosted_48k {
+                            let _ = out_prod.try_push(s);
                         }
                     }
                 }

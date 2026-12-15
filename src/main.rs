@@ -25,9 +25,9 @@ const MIX_PRESETS: [(&str, f32); 3] = [
 const GAIN_PRESETS: [(&str, f32); 5] = [
     ("0 dB (Unity)", 0.0),
     ("+6 dB (2x)", 6.0),
-    ("+9 dB (Recommended)", 9.0),
-    ("+12 dB (4x)", 12.0),
+    ("+12 dB (Recommended)", 12.0),
     ("+18 dB (Loud)", 18.0),
+    ("+24 dB (Max)", 24.0),
 ];
 
 #[cfg(target_os = "windows")]
@@ -311,7 +311,7 @@ fn main() {
         mix_items.insert(item.id().clone(), (val, item));
     }
 
-    let gain_menu = Submenu::new("Output Gain (Boost)", true);
+    let gain_menu = Submenu::new("Mic Pre-Gain (Boost)", true);
     let mut gain_items = HashMap::new();
     for &(label, db) in &GAIN_PRESETS {
         let item = CheckMenuItem::new(label, true, (cfg.gain_db - db).abs() < 0.5, None);
